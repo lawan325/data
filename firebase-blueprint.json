@@ -1,0 +1,268 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Customer account profile with PII restricted to owner and authorized staff.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "fullName": { "type": "string", "description": "Customer full name (2-100 chars)" },
+        "email": { "type": "string", "description": "Verified email address" },
+        "phoneNumber": { "type": "string", "description": "Nigerian phone number" },
+        "emailVerified": { "type": "boolean", "description": "Whether Google email is verified" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"], "description": "Account standing" },
+        "role": { "type": "string", "enum": ["CUSTOMER"], "description": "Base profile role (staff roles live in /admins)" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "fullName", "email", "phoneNumber", "emailVerified", "accountStatus", "role", "createdAt", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted role-based access control document managed exclusively by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the staff member" },
+        "email": { "type": "string", "description": "Staff email address" },
+        "fullName": { "type": "string", "description": "Staff full name" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "CUSTOMER_SUPPORT", "FINANCE_MANAGER"], "description": "RBAC role" },
+        "active": { "type": "boolean", "description": "Whether role assignment is active" },
+        "assignedBy": { "type": "string", "description": "UID of Super Admin who assigned this role" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "email", "fullName", "role", "active", "assignedBy", "createdAt", "updatedAt"]
+    },
+    "Wallet": {
+      "title": "Wallet",
+      "description": "Customer NGN wallet with integer kobo precision and separate DEMO sandbox balance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "balanceKobo": { "type": "integer", "description": "Verified real balance in kobo (never negative)" },
+        "demoBalanceKobo": { "type": "integer", "description": "Sandbox DEMO MODE balance in kobo (never negative)" },
+        "totalCreditedKobo": { "type": "integer", "description": "Cumulative verified credits in kobo" },
+        "totalDebitedKobo": { "type": "integer", "description": "Cumulative verified debits in kobo" },
+        "currency": { "type": "string", "enum": ["NGN"], "description": "Wallet currency" },
+        "locked": { "type": "boolean", "description": "Whether wallet debits are frozen by finance/admin" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "balanceKobo", "demoBalanceKobo", "totalCreditedKobo", "totalDebitedKobo", "currency", "locked", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable debit/credit/refund ledger entry with unique reference and idempotency key.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "reference": { "type": "string", "description": "Unique transaction reference" },
+        "idempotencyKey": { "type": "string", "description": "Client-generated idempotency key" },
+        "type": { "type": "string", "enum": ["CREDIT", "DEBIT", "REFUND"] },
+        "channel": { "type": "string", "enum": ["PAYSTACK", "FLUTTERWAVE", "DEMO_SANDBOX", "WALLET_ORDER", "ADMIN_ADJUSTMENT"] },
+        "amountKobo": { "type": "integer", "description": "Positive amount in kobo" },
+        "balanceBeforeKobo": { "type": "integer", "description": "Balance before transaction" },
+        "balanceAfterKobo": { "type": "integer", "description": "Balance after transaction" },
+        "status": { "type": "string", "enum": ["PENDING", "PROCESSING", "SUCCESSFUL", "FAILED", "REFUNDED"] },
+        "demoTransaction": { "type": "boolean", "description": "True when created in DEMO MODE" },
+        "description": { "type": "string", "description": "Human-readable narration" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "reference", "idempotencyKey", "type", "channel", "amountKobo", "balanceBeforeKobo", "balanceAfterKobo", "status", "demoTransaction", "description", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "VTU mobile data, airtime, or digital service order with actual cost/price tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "reference": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "serviceCategory": { "type": "string", "enum": ["DATA", "AIRTIME", "ELECTRICITY", "CABLE_TV", "EDUCATION"] },
+        "networkCode": { "type": "string", "enum": ["MTN", "AIRTEL", "GLO", "9MOBILE", "OTHER"] },
+        "planId": { "type": "string" },
+        "planName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "sellingPriceKobo": { "type": "integer" },
+        "providerCostKobo": { "type": "integer" },
+        "profitKobo": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "PROCESSING", "SUCCESSFUL", "FAILED", "REFUNDED"] },
+        "providerName": { "type": "string" },
+        "providerRef": { "type": "string" },
+        "demoOrder": { "type": "boolean" },
+        "statusMessage": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reference", "idempotencyKey", "serviceCategory", "networkCode", "planId", "planName", "phoneNumber", "sellingPriceKobo", "providerCostKobo", "profitKobo", "status", "providerName", "demoOrder", "statusMessage", "createdAt", "updatedAt"]
+    },
+    "Network": {
+      "title": "Network",
+      "description": "Nigerian telecom network configuration.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "enum": ["MTN", "AIRTEL", "GLO", "9MOBILE"] },
+        "name": { "type": "string" },
+        "active": { "type": "boolean" },
+        "dataEnabled": { "type": "boolean" },
+        "airtimeEnabled": { "type": "boolean" },
+        "providerConnected": { "type": "boolean" },
+        "catalogPublic": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "name", "active", "dataEnabled", "airtimeEnabled", "providerConnected", "catalogPublic", "updatedAt"]
+    },
+    "DataPlan": {
+      "title": "DataPlan",
+      "description": "Mobile data bundle with actual provider cost and customer selling price.",
+      "type": "object",
+      "properties": {
+        "networkCode": { "type": "string", "enum": ["MTN", "AIRTEL", "GLO", "9MOBILE"] },
+        "planCode": { "type": "string" },
+        "name": { "type": "string" },
+        "dataVolume": { "type": "string" },
+        "validity": { "type": "string" },
+        "planType": { "type": "string", "enum": ["SME", "GIFTING", "CORPORATE"] },
+        "providerCostKobo": { "type": "integer" },
+        "sellingPriceKobo": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "catalogPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["networkCode", "planCode", "name", "dataVolume", "validity", "planType", "providerCostKobo", "sellingPriceKobo", "active", "catalogPublic", "createdAt", "updatedAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "Paystack/Flutterwave funding initiation and backend verification log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "reference": { "type": "string" },
+        "gateway": { "type": "string", "enum": ["PAYSTACK", "FLUTTERWAVE", "DEMO_SANDBOX"] },
+        "amountKobo": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "VERIFIED", "FAILED", "REFUNDED"] },
+        "verifiedByBackend": { "type": "boolean" },
+        "demoRecord": { "type": "boolean" },
+        "gatewayNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "reference", "gateway", "amountKobo", "status", "verifiedByBackend", "demoRecord", "gatewayNote", "createdAt", "updatedAt"]
+    },
+    "VtuProvider": {
+      "title": "VtuProvider",
+      "description": "Non-secret integration metadata for VTU, payment, SMS, and WhatsApp providers.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["VTU", "PAYMENT", "SMS", "WHATSAPP"] },
+        "baseUrl": { "type": "string" },
+        "environment": { "type": "string", "enum": ["DEMO", "SANDBOX", "LIVE"] },
+        "configured": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "baseUrl", "environment", "configured", "active", "notes", "updatedAt"]
+    },
+    "Refund": {
+      "title": "Refund",
+      "description": "Customer refund request and finance review tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "orderId": { "type": "string" },
+        "orderReference": { "type": "string" },
+        "amountKobo": { "type": "integer" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "PROCESSED"] },
+        "demoRefund": { "type": "boolean" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "orderId", "orderReference", "amountKobo", "reason", "status", "demoRefund", "createdAt", "updatedAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Immutable administrative audit trail.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "In-app customer notification scoped under user subcollection.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string", "enum": ["ORDER", "WALLET", "SECURITY", "SYSTEM"] },
+        "read": { "type": "boolean" },
+        "reference": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "category", "read", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Customer profiles keyed by Firebase Auth UID"
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationItem" },
+      "description": "Per-user in-app notifications"
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "RBAC staff role documents managed by Super Admin"
+    },
+    "/wallets/{userId}": {
+      "schema": { "$ref": "#/entities/Wallet" },
+      "description": "Customer NGN & DEMO wallets keyed by UID"
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Immutable wallet credit/debit/refund ledger"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "VTU orders with cost and selling price tracking"
+    },
+    "/networks/{networkCode}": {
+      "schema": { "$ref": "#/entities/Network" },
+      "description": "Telecom network catalog and status"
+    },
+    "/data_plans/{planId}": {
+      "schema": { "$ref": "#/entities/DataPlan" },
+      "description": "Data plan catalog and pricing"
+    },
+    "/payment_records/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Paystack/Flutterwave verification records"
+    },
+    "/vtu_providers/{providerId}": {
+      "schema": { "$ref": "#/entities/VtuProvider" },
+      "description": "Non-secret provider integration metadata"
+    },
+    "/refunds/{refundId}": {
+      "schema": { "$ref": "#/entities/Refund" },
+      "description": "Refund requests and resolutions"
+    },
+    "/admin_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Immutable admin activity audit logs"
+    }
+  }
+}

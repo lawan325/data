@@ -1,0 +1,6 @@
+{
+  "name": "MLA Data Hub",
+  "description": "VTU, mobile data, airtime, and digital services platform for MLA Integrated Resources Limited, Nigeria.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,550 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isNotSuspended() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE';
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return hasVerifiedEmail() &&
+             request.auth.token.email == 'lawanmuhammad325@gmail.com';
+    }
+
+    function hasActiveAdminDoc() {
+      return hasVerifiedEmail() &&
+             isNotSuspended() &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isStaff() {
+      return isBootstrappedSuperAdmin() || hasActiveAdminDoc();
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin() ||
+             (hasActiveAdminDoc() &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'SUPER_ADMIN');
+    }
+
+    function isFinanceOrAdmin() {
+      return isSuperAdmin() ||
+             (hasActiveAdminDoc() &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['ADMIN', 'FINANCE_MANAGER']);
+    }
+
+    // --- VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.phoneNumber is string && data.phoneNumber.size() <= 24 &&
+             data.emailVerified is bool &&
+             data.accountStatus in ['ACTIVE', 'SUSPENDED'] &&
+             data.role == 'CUSTOMER' &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminRole(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+             data.role in ['SUPER_ADMIN', 'ADMIN', 'CUSTOMER_SUPPORT', 'FINANCE_MANAGER'] &&
+             data.active is bool &&
+             data.assignedBy is string && data.assignedBy.size() >= 1 && data.assignedBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWallet(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.balanceKobo is int && data.balanceKobo >= 0 && data.balanceKobo <= 100000000000 &&
+             data.demoBalanceKobo is int && data.demoBalanceKobo >= 0 && data.demoBalanceKobo <= 10000000000 &&
+             data.totalCreditedKobo is int && data.totalCreditedKobo >= 0 &&
+             data.totalDebitedKobo is int && data.totalDebitedKobo >= 0 &&
+             data.currency == 'NGN' &&
+             data.locked is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWalletTransaction(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.reference is string && data.reference.size() >= 6 && data.reference.size() <= 80 &&
+             data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 100 &&
+             data.type in ['CREDIT', 'DEBIT', 'REFUND'] &&
+             data.channel in ['PAYSTACK', 'FLUTTERWAVE', 'DEMO_SANDBOX', 'WALLET_ORDER', 'ADMIN_ADJUSTMENT'] &&
+             data.amountKobo is int && data.amountKobo > 0 && data.amountKobo <= 10000000000 &&
+             data.balanceBeforeKobo is int && data.balanceBeforeKobo >= 0 &&
+             data.balanceAfterKobo is int && data.balanceAfterKobo >= 0 &&
+             data.status in ['PENDING', 'PROCESSING', 'SUCCESSFUL', 'FAILED', 'REFUNDED'] &&
+             data.demoTransaction is bool &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 240 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.reference is string && data.reference.size() >= 6 && data.reference.size() <= 80 &&
+             data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 100 &&
+             data.serviceCategory in ['DATA', 'AIRTIME', 'ELECTRICITY', 'CABLE_TV', 'EDUCATION'] &&
+             data.networkCode in ['MTN', 'AIRTEL', 'GLO', '9MOBILE', 'OTHER'] &&
+             data.planId is string && data.planId.size() <= 100 &&
+             data.planName is string && data.planName.size() >= 1 && data.planName.size() <= 120 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 7 && data.phoneNumber.size() <= 24 &&
+             data.sellingPriceKobo is int && data.sellingPriceKobo > 0 && data.sellingPriceKobo <= 1000000000 &&
+             data.providerCostKobo is int && data.providerCostKobo >= 0 && data.providerCostKobo <= 1000000000 &&
+             data.profitKobo is int && data.profitKobo == (data.sellingPriceKobo - data.providerCostKobo) &&
+             data.status in ['PENDING', 'PROCESSING', 'SUCCESSFUL', 'FAILED', 'REFUNDED'] &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
+             (!('providerRef' in data) || data.providerRef == null || (data.providerRef is string && data.providerRef.size() <= 100)) &&
+             data.demoOrder is bool &&
+             data.statusMessage is string && data.statusMessage.size() <= 240 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNetwork(data) {
+      return data.code in ['MTN', 'AIRTEL', 'GLO', '9MOBILE'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             data.active is bool &&
+             data.dataEnabled is bool &&
+             data.airtimeEnabled is bool &&
+             data.providerConnected is bool &&
+             data.catalogPublic is bool &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDataPlan(data) {
+      return data.networkCode in ['MTN', 'AIRTEL', 'GLO', '9MOBILE'] &&
+             data.planCode is string && data.planCode.size() >= 1 && data.planCode.size() <= 60 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.dataVolume is string && data.dataVolume.size() >= 1 && data.dataVolume.size() <= 40 &&
+             data.validity is string && data.validity.size() >= 1 && data.validity.size() <= 40 &&
+             data.planType in ['SME', 'GIFTING', 'CORPORATE'] &&
+             data.providerCostKobo is int && data.providerCostKobo >= 0 && data.providerCostKobo <= 1000000000 &&
+             data.sellingPriceKobo is int && data.sellingPriceKobo > 0 && data.sellingPriceKobo <= 1000000000 &&
+             data.active is bool &&
+             data.catalogPublic is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.reference is string && data.reference.size() >= 6 && data.reference.size() <= 80 &&
+             data.gateway in ['PAYSTACK', 'FLUTTERWAVE', 'DEMO_SANDBOX'] &&
+             data.amountKobo is int && data.amountKobo > 0 && data.amountKobo <= 10000000000 &&
+             data.status in ['PENDING', 'VERIFIED', 'FAILED', 'REFUNDED'] &&
+             data.verifiedByBackend is bool &&
+             data.demoRecord is bool &&
+             data.gatewayNote is string && data.gatewayNote.size() <= 240 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidVtuProvider(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.category in ['VTU', 'PAYMENT', 'SMS', 'WHATSAPP'] &&
+             data.baseUrl is string && data.baseUrl.size() <= 200 &&
+             (data.baseUrl == '' || data.baseUrl.matches('^https://[^\\s]+$')) &&
+             data.environment in ['DEMO', 'SANDBOX', 'LIVE'] &&
+             data.configured is bool &&
+             data.active is bool &&
+             data.notes is string && data.notes.size() <= 300 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRefund(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.orderId is string && data.orderId.size() >= 1 && data.orderId.size() <= 128 &&
+             data.orderReference is string && data.orderReference.size() >= 6 && data.orderReference.size() <= 80 &&
+             data.amountKobo is int && data.amountKobo > 0 && data.amountKobo <= 1000000000 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+             data.status in ['PENDING', 'APPROVED', 'REJECTED', 'PROCESSED'] &&
+             data.demoRefund is bool &&
+             (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAdminLog(data) {
+      return data.actorUid is string && data.actorUid == request.auth.uid &&
+             data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+             (!('email' in request.auth.token) || data.actorEmail == request.auth.token.email) &&
+             data.actorRole is string && data.actorRole.size() >= 2 && data.actorRole.size() <= 40 &&
+             data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+             data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 40 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.details is string && data.details.size() <= 400 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 300 &&
+             data.category in ['ORDER', 'WALLET', 'SECURITY', 'SYSTEM'] &&
+             data.read is bool &&
+             (!('reference' in data) || data.reference == null || (data.reference is string && data.reference.size() <= 80)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // --- 1. USERS (PII ISOLATED) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
+      allow list: if isStaff();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       (!('email' in request.auth.token) || incoming().email == request.auth.token.email) &&
+                       incoming().accountStatus == 'ACTIVE' &&
+                       incoming().role == 'CUSTOMER' &&
+                       incoming().keys().hasAll(['userId', 'fullName', 'email', 'phoneNumber', 'emailVerified', 'accountStatus', 'role', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'fullName', 'email', 'phoneNumber', 'emailVerified', 'accountStatus', 'role', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().role == existing().role && (
+                         (isOwner(userId) &&
+                          existing().accountStatus == 'ACTIVE' &&
+                          incoming().email == existing().email &&
+                          incoming().accountStatus == existing().accountStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phoneNumber', 'updatedAt'])) ||
+                         (isFinanceOrAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+
+      // --- 12. USER NOTIFICATIONS SUBCOLLECTION ---
+      match /notifications/{notifId} {
+        allow get: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isStaff());
+        allow list: if isSignedIn() && (isOwner(userId) || isStaff());
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notifId) &&
+                         (isOwner(userId) || isStaff()) &&
+                         incoming().keys().hasAll(['title', 'message', 'category', 'read', 'createdAt']) &&
+                         incoming().keys().hasOnly(['title', 'message', 'category', 'read', 'reference', 'createdAt']) &&
+                         isValidNotification(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notifId) &&
+                         isValidNotification(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isOwner(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+        allow delete: if isValidId(userId) && isValidId(notifId) && isOwner(userId);
+      }
+    }
+
+    // --- 2. ADMINS (RBAC - SUPER ADMIN ONLY WRITES) ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isStaff());
+      allow list: if isStaff();
+
+      allow create: if isSuperAdmin() &&
+                       isValidId(adminUid) &&
+                       incoming().uid == adminUid &&
+                       incoming().assignedBy == request.auth.uid &&
+                       incoming().keys().hasAll(['uid', 'email', 'fullName', 'role', 'active', 'assignedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'email', 'fullName', 'role', 'active', 'assignedBy', 'createdAt', 'updatedAt']) &&
+                       isValidAdminRole(incoming());
+
+      allow update: if isSuperAdmin() &&
+                       isValidId(adminUid) &&
+                       isValidAdminRole(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'active', 'assignedBy', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(adminUid);
+    }
+
+    // --- 3. WALLETS (NO NEGATIVE BALANCES; REAL BALANCE PROTECTED FROM CLIENT CREDIT) ---
+    match /wallets/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
+      allow list: if isStaff();
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().balanceKobo == 0 &&
+                       incoming().demoBalanceKobo == 0 &&
+                       incoming().totalCreditedKobo == 0 &&
+                       incoming().totalDebitedKobo == 0 &&
+                       incoming().locked == false &&
+                       incoming().keys().hasAll(['userId', 'balanceKobo', 'demoBalanceKobo', 'totalCreditedKobo', 'totalDebitedKobo', 'currency', 'locked', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'balanceKobo', 'demoBalanceKobo', 'totalCreditedKobo', 'totalDebitedKobo', 'currency', 'locked', 'createdAt', 'updatedAt']) &&
+                       isValidWallet(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidWallet(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().currency == existing().currency &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Customer can ONLY adjust clearly isolated DEMO sandbox balance (real balanceKobo is immutable from client)
+                         (isOwner(userId) &&
+                          isNotSuspended() &&
+                          existing().locked == false &&
+                          incoming().balanceKobo == existing().balanceKobo &&
+                          incoming().totalCreditedKobo == existing().totalCreditedKobo &&
+                          incoming().totalDebitedKobo == existing().totalDebitedKobo &&
+                          incoming().locked == existing().locked &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['demoBalanceKobo', 'updatedAt'])) ||
+                         // Finance Manager / Admin / Super Admin can apply verified credits, refunds, or lock wallets
+                         (isFinanceOrAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['balanceKobo', 'demoBalanceKobo', 'totalCreditedKobo', 'totalDebitedKobo', 'locked', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+
+    // --- 4. WALLET TRANSACTIONS (IMMUTABLE LEDGER) ---
+    match /wallet_transactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (existing().userId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaff());
+
+      allow create: if isSignedIn() &&
+                       isValidId(txId) &&
+                       incoming().keys().hasAll(['userId', 'reference', 'idempotencyKey', 'type', 'channel', 'amountKobo', 'balanceBeforeKobo', 'balanceAfterKobo', 'status', 'demoTransaction', 'description', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'reference', 'idempotencyKey', 'type', 'channel', 'amountKobo', 'balanceBeforeKobo', 'balanceAfterKobo', 'status', 'demoTransaction', 'description', 'createdAt']) &&
+                       isValidWalletTransaction(incoming()) && (
+                         // Owner may only log DEMO_SANDBOX records OR PENDING real payment initiations (when not suspended)
+                         (incoming().userId == request.auth.uid &&
+                          isNotSuspended() &&
+                          ((incoming().demoTransaction == true && incoming().channel == 'DEMO_SANDBOX') ||
+                           (incoming().demoTransaction == false && incoming().status == 'PENDING'))) ||
+                         isFinanceOrAdmin()
+                       );
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(txId) &&
+                       isValidWalletTransaction(incoming()) &&
+                       existing().status in ['PENDING', 'PROCESSING'] &&
+                       incoming().userId == existing().userId &&
+                       incoming().reference == existing().reference &&
+                       incoming().amountKobo == existing().amountKobo &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'balanceAfterKobo', 'description']);
+
+      allow delete: if false;
+    }
+
+    // --- 5. ORDERS (NEVER MARK REAL ORDER SUCCESSFUL FROM CUSTOMER CLIENT) ---
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaff());
+
+      allow create: if isSignedIn() &&
+                       isNotSuspended() &&
+                       isValidId(orderId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['userId', 'reference', 'idempotencyKey', 'serviceCategory', 'networkCode', 'planId', 'planName', 'phoneNumber', 'sellingPriceKobo', 'providerCostKobo', 'profitKobo', 'status', 'providerName', 'demoOrder', 'statusMessage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'reference', 'idempotencyKey', 'serviceCategory', 'networkCode', 'planId', 'planName', 'phoneNumber', 'sellingPriceKobo', 'providerCostKobo', 'profitKobo', 'status', 'providerName', 'providerRef', 'demoOrder', 'statusMessage', 'createdAt', 'updatedAt']) &&
+                       isValidOrder(incoming());
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(orderId) &&
+                       isValidOrder(incoming()) &&
+                       existing().status != 'REFUNDED' &&
+                       incoming().userId == existing().userId &&
+                       incoming().reference == existing().reference &&
+                       incoming().idempotencyKey == existing().idempotencyKey &&
+                       incoming().sellingPriceKobo == existing().sellingPriceKobo &&
+                       incoming().providerCostKobo == existing().providerCostKobo &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'providerRef', 'statusMessage', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 6. NETWORKS (CATALOG) ---
+    match /networks/{networkCode} {
+      allow get: if isValidId(networkCode) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.catalogPublic == true || isStaff());
+
+      allow create: if isFinanceOrAdmin() &&
+                       isValidId(networkCode) &&
+                       incoming().code == networkCode &&
+                       incoming().keys().hasAll(['code', 'name', 'active', 'dataEnabled', 'airtimeEnabled', 'providerConnected', 'catalogPublic', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'name', 'active', 'dataEnabled', 'airtimeEnabled', 'providerConnected', 'catalogPublic', 'updatedAt']) &&
+                       isValidNetwork(incoming());
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(networkCode) &&
+                       isValidNetwork(incoming()) &&
+                       incoming().code == existing().code &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'active', 'dataEnabled', 'airtimeEnabled', 'providerConnected', 'catalogPublic', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 7. DATA PLANS (CATALOG) ---
+    match /data_plans/{planId} {
+      allow get: if isValidId(planId) && isSignedIn();
+      allow list: if isSignedIn() && (resource.data.catalogPublic == true || isStaff());
+
+      allow create: if isFinanceOrAdmin() &&
+                       isValidId(planId) &&
+                       incoming().keys().hasAll(['networkCode', 'planCode', 'name', 'dataVolume', 'validity', 'planType', 'providerCostKobo', 'sellingPriceKobo', 'active', 'catalogPublic', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['networkCode', 'planCode', 'name', 'dataVolume', 'validity', 'planType', 'providerCostKobo', 'sellingPriceKobo', 'active', 'catalogPublic', 'createdAt', 'updatedAt']) &&
+                       isValidDataPlan(incoming());
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(planId) &&
+                       isValidDataPlan(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['networkCode', 'planCode', 'name', 'dataVolume', 'validity', 'planType', 'providerCostKobo', 'sellingPriceKobo', 'active', 'catalogPublic', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(planId);
+    }
+
+    // --- 8. PAYMENT RECORDS (BACKEND VERIFICATION ONLY) ---
+    match /payment_records/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().userId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaff());
+
+      allow create: if isSignedIn() &&
+                       isNotSuspended() &&
+                       isValidId(paymentId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().verifiedByBackend == false &&
+                       incoming().keys().hasAll(['userId', 'reference', 'gateway', 'amountKobo', 'status', 'verifiedByBackend', 'demoRecord', 'gatewayNote', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'reference', 'gateway', 'amountKobo', 'status', 'verifiedByBackend', 'demoRecord', 'gatewayNote', 'createdAt', 'updatedAt']) &&
+                       isValidPaymentRecord(incoming());
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(paymentId) &&
+                       isValidPaymentRecord(incoming()) &&
+                       existing().status == 'PENDING' &&
+                       incoming().userId == existing().userId &&
+                       incoming().reference == existing().reference &&
+                       incoming().amountKobo == existing().amountKobo &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedByBackend', 'gatewayNote', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 9. VTU PROVIDERS (NON-SECRET CONFIG METADATA; STAFF ONLY) ---
+    match /vtu_providers/{providerId} {
+      allow get: if isValidId(providerId) && isStaff();
+      allow list: if isStaff();
+
+      allow create: if isFinanceOrAdmin() &&
+                       isValidId(providerId) &&
+                       incoming().keys().hasAll(['name', 'category', 'baseUrl', 'environment', 'configured', 'active', 'notes', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'category', 'baseUrl', 'environment', 'configured', 'active', 'notes', 'updatedAt']) &&
+                       isValidVtuProvider(incoming());
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(providerId) &&
+                       isValidVtuProvider(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'baseUrl', 'environment', 'configured', 'active', 'notes', 'updatedAt']);
+
+      allow delete: if isSuperAdmin() && isValidId(providerId);
+    }
+
+    // --- 10. REFUNDS ---
+    match /refunds/{refundId} {
+      allow get: if isValidId(refundId) && isSignedIn() && (existing().userId == request.auth.uid || isStaff());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isStaff());
+
+      allow create: if isSignedIn() &&
+                       isNotSuspended() &&
+                       isValidId(refundId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.sellingPriceKobo == incoming().amountKobo &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.demoOrder == incoming().demoRefund &&
+                       get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.status != 'REFUNDED' &&
+                       incoming().keys().hasAll(['userId', 'orderId', 'orderReference', 'amountKobo', 'reason', 'status', 'demoRefund', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'orderId', 'orderReference', 'amountKobo', 'reason', 'status', 'demoRefund', 'createdAt', 'updatedAt']) &&
+                       isValidRefund(incoming());
+
+      allow update: if isFinanceOrAdmin() &&
+                       isValidId(refundId) &&
+                       isValidRefund(incoming()) &&
+                       existing().status in ['PENDING', 'APPROVED'] &&
+                       incoming().userId == existing().userId &&
+                       incoming().orderId == existing().orderId &&
+                       incoming().amountKobo == existing().amountKobo &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- 11. ADMIN ACTIVITY LOGS (STRICTLY IMMUTABLE AUDIT TRAIL) ---
+    match /admin_logs/{logId} {
+      allow get: if isValidId(logId) && isStaff();
+      allow list: if isStaff();
+
+      allow create: if isStaff() &&
+                       isValidId(logId) &&
+                       incoming().keys().hasAll(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'details', 'createdAt']) &&
+                       isValidAdminLog(incoming());
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}
